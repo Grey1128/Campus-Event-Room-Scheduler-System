@@ -1,8 +1,9 @@
-import json
-import os
-import sys
-from collections import namedtuple
 
+import sys
+from exceptions import ValidationError
+
+
+#Constants
 WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri"]
 DAY_START = 9            # first slot index (09:00)
 DAY_END = 18             # day ends at 18:00 -> last slot index is 17
@@ -12,81 +13,24 @@ MAX_BLOCK_EVENTS = 2     # per organiser per week
 BLOCK = "Block"
 REGULAR = "Regular"
 
-
-# Display symbols (fall back to ASCII if the console cannot print Unicode)
-TICK, DASH, ARROW = "✓", "–", "→"
-
-# A scheduled event's position in the week
-Placement = namedtuple("Placement", "day room_code start end")
+# Display symbols. Other modules use them as config.TICK etc. (not
+# "from config import TICK") so use_safe_symbols() can swap them at start-up.
+TICK, DASH, ARROW = "\u2713", "\u2013", "\u2192"
 
 
-#Custom exceptions
-
-class EventFlowError(Exception):
-    """Base class for every error raised by EventFlow."""
 
 
-class ValidationError(EventFlowError):
-    """Bad input data (empty name, negative capacity, bad mode ...)."""
+def use_safe_symbols():
+    """Make sure the console can print the tick/dash/arrow symbols;
+    fall back to plain ASCII if it cannot."""
+    global TICK, DASH, ARROW
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except (AttributeError, ValueError):
+        TICK, DASH, ARROW = "OK", "-", "->"
 
 
-class NotFoundError(EventFlowError):
-    """A room, event or organiser code does not exist."""
-
-
-class DuplicateError(EventFlowError):
-    """A code that must be unique already exists."""
-
-
-class SchedulingError(EventFlowError):
-    """Base class for rule violations while booking an event.
-
-    `retryable` tells the menu whether choosing another day/slot/room
-    could fix the problem.
-    """
-    retryable = True
-
-
-class CapacityError(SchedulingError):
-    """Room is too small for the expected attendees."""
-
-
-class FeatureError(SchedulingError):
-    """Room lacks one or more required features."""
-
-
-class ModeMismatchError(SchedulingError):
-    """Block event in a Regular room or vice versa."""
-
-
-class TimeSlotError(SchedulingError):
-    """Outside teaching hours or not aligned to a 3-hour block."""
-
-
-class ClashError(SchedulingError):
-    """One or more required slots are already taken."""
-
-
-class DependencyError(SchedulingError):
-    """A dependency is missing or not scheduled earlier."""
-
-
-class BlockLimitError(SchedulingError):
-    """Organiser already has the maximum number of Block events."""
-    retryable = False
-
-
-class DuplicateBookingError(SchedulingError):
-    """The organiser has already scheduled this event this week."""
-    retryable = False
-
-
-class OwnershipError(SchedulingError):
-    """The event belongs to a different organiser."""
-    retryable = False
-
-
-#Helper functions
+#Helper
 
 def slot_label(slot):
     """9 -> '09:00'"""
@@ -152,7 +96,3 @@ def require_positive_int(value, field):
         raise ValidationError(f"{field} must be greater than 0")
     return number
 
-
-#Sorting algo
-
-#Searching algo
