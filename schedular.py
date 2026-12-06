@@ -12,12 +12,16 @@ from exceptions import (ValidationError, NotFoundError, DuplicateError,
 from models import Room, Event, Organiser, Schedule, Placement
 
 
+#Scheduling system
+
 class EventFlow:
     def __init__(self):
-        self.organisers = {}
-        self.rooms = {}
-        self.events = {}
+        self.organisers = {}   # organiser_id -> Organiser
+        self.rooms = {}        # room_code -> Room
+        self.events = {}       # event_code -> Event (templates)
         self.schedule = Schedule()
+
+    # Master data
 
     def register_organiser(self, name, organiser_id):
         organiser = Organiser(name, organiser_id)
@@ -43,6 +47,7 @@ class EventFlow:
         if event.organiser_id not in self.organisers:
             raise NotFoundError(
                 f"organiser {event.organiser_id} is not registered")
+        # dependencies must be added before the event that needs them
         for dep in event.dependencies:
             if dep not in self.events:
                 raise NotFoundError(f"dependency {dep} is not a known event")
@@ -55,17 +60,24 @@ class EventFlow:
             raise NotFoundError(f"organiser {organiser_id.strip().upper()} not found")
         return organiser
 
+    # Search
+
     def find_event(self, code):
+        """Linear search through the event templates."""
         return linear_search(list(self.events.values()), code.strip().upper(),
                              key=lambda e: e.event_code)
 
     def find_room(self, code):
+        """Binary search - rooms are merge sorted by code first."""
         rooms_by_code = merge_sort(list(self.rooms.values()),
                                    key=lambda r: r.room_code)
         return binary_search(rooms_by_code, code.strip().upper(),
                              key=lambda r: r.room_code)
 
+    # Recursion
+
     def dependency_chain(self, event_code, _seen=None):
+        """EV106 -> EV103 -> EV102 gives ['EV103', 'EV102']."""
         seen = _seen if _seen is not None else []
         event = self.events.get(event_code)
         if event is None:
@@ -73,14 +85,15 @@ class EventFlow:
         for dep in event.dependencies:
             if dep not in seen:
                 seen.append(dep)
-                self.dependency_chain(dep, seen)
+                self.dependency_chain(dep, seen)       # recursive call
         return seen
 
     def verify_dependencies(self, event, day=None, start=None, _path=None):
+        """Every dependency must be scheduled and finish before this event."""
         path = (_path or []) + [event.event_code]
         verified = []
         for dep_code in event.dependencies:
-            if dep_code in path:
+            if dep_code in path:                      # A needs B, B needs A
                 raise DependencyError(
                     "circular dependency " + f" {config.ARROW} ".join(path + [dep_code]))
             dep_event = self.events.get(dep_code)
@@ -94,6 +107,7 @@ class EventFlow:
                     f"dependency {dep_code} (needed by {event.event_code}) "
                     "is not scheduled yet")
             if day is not None:
+                # compare (day, slot) so Mon 12:00 comes before Wed 10:00
                 dep_finish = (day_index(where.day), where.end)
                 this_start = (day_index(day), start)
                 if dep_finish > this_start:
@@ -102,11 +116,15 @@ class EventFlow:
                         f"{time_range(where.start, where.end - where.start)}) "
                         f"does not finish before {event.event_code} "
                         f"({day} {slot_label(start)})")
+            # recursive call: the dependency's own chain must also be valid
             self.verify_dependencies(dep_event, where.day, where.start, path)
             verified.append((dep_code, where))
         return verified
 
+    # Scheduling rules
+
     def block_count(self, organiser_id):
+        """How many Block events this organiser has booked this week."""
         count = 0
         for code in self.schedule.scheduled_codes():
             event = self.events.get(code)
@@ -115,6 +133,7 @@ class EventFlow:
         return count
 
     def precheck(self, organiser, event):
+        """Rules that don't need the day, slot or room."""
         if event.organiser_id != organiser.organiser_id:
             raise OwnershipError(
                 f"{event.event_code} belongs to organiser {event.organiser_id}")
@@ -129,10 +148,12 @@ class EventFlow:
                 f"limit ({MAX_BLOCK_EVENTS})")
 
     def candidate_rooms(self, event):
+        """Rooms that fit the event and still have a free window."""
         return [room for room in self.rooms.values()
                 if room.fits(event) and room.free_windows(event.duration_hours)]
 
     def validate_booking(self, organiser, event, room, day, start):
+        """Raise the error for the first rule that fails."""
         self.precheck(organiser, event)
         duration = event.duration_hours
 
@@ -155,6 +176,7 @@ class EventFlow:
             raise TimeSlotError(
                 "Block events must start at "
                 + ", ".join(f"{s:02d}" for s in BLOCK_STARTS))
+        # slot must be free in the room and in the schedule
         if not room.is_free(day, start, duration) or \
                 not self.schedule.is_free(day, room.room_code, start, duration):
             raise ClashError(
@@ -175,21 +197,26 @@ class EventFlow:
 
         self.validate_booking(organiser, event, room, day, start)
 
+        # every rule passed, so reserve the slots
         room.reserve(day, start, event.duration_hours)
         self.schedule.book(day, room.room_code, start, event.duration_hours,
                            event.event_code)
         organiser.mark_scheduled(event.event_code)
         return Placement(day, room.room_code, start, start + event.duration_hours)
 
+    # Sorting
+
     def start_key(self, event):
         where = self.schedule.placement(event.event_code)
         if where is None:
-            return (len(WEEKDAYS), DAY_END)
+            return (len(WEEKDAYS), DAY_END)   # unscheduled go last
         return (day_index(where.day), where.start)
 
     def start_label(self, event):
         where = self.schedule.placement(event.event_code)
         return f"{where.day} {slot_label(where.start)}" if where else "unscheduled"
+
+    # File I/O
 
     def save(self, filename):
         data = {
@@ -202,6 +229,7 @@ class EventFlow:
             json.dump(data, file, indent=2)
 
     def load(self, filename):
+        """Build everything first, then swap it in, so a bad file changes nothing."""
         with open(filename, "r", encoding="utf-8") as file:
             data = json.load(file)
         try:
@@ -212,6 +240,7 @@ class EventFlow:
             schedule = Schedule.from_list(data["bookings"])
         except (KeyError, TypeError, AttributeError) as error:
             raise ValidationError(f"file is missing or has bad data ({error})")
+        # every booking must point to a room and event that exist
         for (_, room_code, _), code in schedule.bookings.items():
             if room_code not in rooms or code not in events:
                 raise ValidationError(
