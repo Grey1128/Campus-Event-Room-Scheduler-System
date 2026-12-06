@@ -5,8 +5,8 @@ from algorithms import SORT_ALGORITHMS
 from config import (BLOCK, REGULAR, slot_label, time_range, normalise_weekday,normalise_mode, parse_list, format_list,require_positive_int)
 from exceptions import (EventFlowError, ValidationError,NotFoundError, SchedulingError)
 
-
-
+from models import Organiser
+from schedular import EventFlow
 
 # Input helpers (all user input goes through these)
 
@@ -272,6 +272,15 @@ def menu_load(app):
         return
     print(f"Schedule loaded. {count} bookings restored.")
 
+def menu_view_record(app):
+    organiser = app.get_organiser(ask("Organiser ID: "))
+    print(f"Record for {organiser.name} ({organiser.organiser_id})")
+    for status in Organiser.STATUSES:
+        codes = organiser.codes_with_status(status)
+        print(f"- {status.capitalize()}: {', '.join(codes) if codes else 'none'}")
+    print(f"Block events this week: {app.block_count(organiser.organiser_id)}")
+
+
 # Main menu
 
 MENU_ACTIONS = {
@@ -284,6 +293,7 @@ MENU_ACTIONS = {
     "7": menu_plan_schedule,
     "8": menu_save,
     "9": menu_load,
+    "10": menu_view_record
 }
 
 MENU_TEXT = """
@@ -297,9 +307,36 @@ MENU_TEXT = """
 7. Plan Weekly Schedule (assign events to rooms & slots)
 8. Save Schedule to File
 9. Load Schedule from File
-10. Exit
+10. View menu record
+11. Exit
 =================================================="""
 
+
+
+def main():
+    config.use_safe_symbols()
+    app = EventFlow()
+    try:
+        if ask_yes_no("Load the course sample data? (y/n) "):
+            load_sample_data(app)
+            print("Sample organisers, rooms and events loaded.")
+
+        while True:
+            print(MENU_TEXT.format(dash=config.DASH))
+            choice = ask("Enter your choice (1-11): ")
+            if choice == "11":
+                break
+            action = MENU_ACTIONS.get(choice)
+            if action is None:
+                print("Invalid choice - please enter a number from 1 to 11.")
+                continue
+            try:
+                action(app)
+            except EventFlowError as error:     # every custom error lands here
+                print(f"Error: {error}.")
+    except (QuitProgram, KeyboardInterrupt):
+        print()
+    print("Exiting EventFlow. Goodbye!")
 
 
 
