@@ -8,6 +8,26 @@ from exceptions import (EventFlowError, ValidationError,NotFoundError, Schedulin
 from models import Organiser
 from schedular import EventFlow
 
+#Sample data
+def load_sample_data(app):
+    for name, oid in [("Ava Thompson", "O2001"), ("Noah Patel", "O2002"),
+                      ("Mia Nguyen", "O2003")]:
+        app.register_organiser(name, oid)
+    # past-week history so View Organiser Record has something to show
+    app.organisers["O2001"].record.update({"EV090": "completed",
+                                           "EV045": "cancelled"})
+
+    app.add_room("B1.201", "B1", 60, ["projector", "accessible"], REGULAR)
+    app.add_room("B1.310", "B1", 28, ["lab", "projector"], BLOCK)
+    app.add_room("C2.105", "C2", 120, ["projector", "stage", "accessible"], REGULAR)
+
+    app.add_event("EV101", "Welcome Briefing", "O2001", 80, ["projector"], 2, REGULAR, [])
+    app.add_event("EV102", "Robotics Lab Intro", "O2001", 25, ["lab", "projector"], 3, BLOCK, [])
+    app.add_event("EV103", "Robotics Showcase", "O2001", 100, ["projector", "stage"], 2, REGULAR, ["EV102"])
+    app.add_event("EV201", "Entrepreneurship 101", "O2002", 50, ["projector"], 1, REGULAR, [])
+
+
+
 # Input helpers (all user input goes through these)
 
 class QuitProgram(Exception):
